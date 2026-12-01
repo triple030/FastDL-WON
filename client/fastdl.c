@@ -29,7 +29,7 @@
 #include "core.h"
 #include "third_party/monocypher/monocypher.h"
 
-#define FASTDL_VERSION		"1.0"
+#define FASTDL_VERSION		"1.1"
 
 /* time budget: the engine thread is blocked while we work, and the game server drops a client that is
  * silent for sv_timeout (65 s by default) */

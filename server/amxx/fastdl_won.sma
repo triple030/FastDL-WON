@@ -12,7 +12,7 @@
 #include <fakemeta>
 
 #define PLUGIN		"FastDL-WON"
-#define VERSION		"1.0.0"
+#define VERSION		"1.1.0"
 #define AUTHOR		"FastDL-WON"
 
 #define KEY			"sv_won_downloadurl"
