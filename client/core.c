@@ -96,11 +96,34 @@ static int reserved_device(const char *comp, size_t n)
 	return 0;
 }
 
+/* Extracts the extension of the last path component after stripping Windows trailing dots/spaces. */
+static int split_last_ext(const char *path, const char **ext, size_t *extlen)
+{
+	const char *p, *last = path, *dot = NULL;
+	size_t n;
+
+	for (p = path; *p; p++)
+		if (is_sep((unsigned char)*p))
+			last = p + 1;
+	/* Windows drops trailing dots and spaces: "autoexec.cfg. " opens autoexec.cfg */
+	n = strlen(last);
+	while (n && (last[n - 1] == '.' || last[n - 1] == ' '))
+		n--;
+	for (p = last; p < last + n; p++)
+		if (*p == '.')
+			dot = p;
+	if (!dot)
+		return 0;
+	*ext = dot + 1;
+	*extlen = (size_t)(last + n - dot - 1);
+	return 1;
+}
+
 /* BLOCK check: works on any string, even ones the strict rules would not accept */
 static int blocked(const char *path)
 {
-	const char *p, *last = path, *dot = NULL;
-	size_t n, first;
+	const char *p, *ext;
+	size_t elen, first;
 	int i;
 
 	/* characters Windows refuses in names, absolute paths, streams/drives, ".." */
@@ -121,23 +144,11 @@ static int blocked(const char *path)
 				c = p + 1;
 			}
 	}
-	for (p = path; *p; p++)
-		if (is_sep((unsigned char)*p))
-			last = p + 1;
-
-	/* Windows drops trailing dots and spaces: "autoexec.cfg. " opens autoexec.cfg */
-	n = strlen(last);
-	while (n && (last[n - 1] == '.' || last[n - 1] == ' '))
-		n--;
-	for (p = last; p < last + n; p++)
-		if (*p == '.')
-			dot = p;
-	if (dot)
+	if (split_last_ext(path, &ext, &elen))
 	{
-		/* strip ADS-like and stream suffixes are impossible (':' rejected above) */
-		size_t elen = (size_t)(last + n - dot - 1);
+		/* ADS/stream suffixes are impossible (':' rejected above) */
 		for (i = 0; g_blocked_ext[i]; i++)
-			if (eq_n(dot + 1, elen, g_blocked_ext[i]))
+			if (eq_n(ext, elen, g_blocked_ext[i]))
 				return 1;
 	}
 
@@ -174,22 +185,13 @@ static int custom_resource(const char *path, size_t len)
 static int inband_ok(const char *path)
 {
 	static const char *const content[] = { "bsp", "wad", "wav", "mp3", "mdl", "spr", "tga", "bmp", "sc", NULL };
-	const char *last = path, *p, *dot = NULL;
-	size_t n;
+	const char *ext;
+	size_t elen;
 	int i;
-	for (p = path; *p; p++)
-		if (is_sep((unsigned char)*p))
-			last = p + 1;
-	n = strlen(last);
-	while (n && (last[n - 1] == '.' || last[n - 1] == ' '))
-		n--;
-	for (p = last; p < last + n; p++)
-		if (*p == '.')
-			dot = p;
-	if (!dot)
+	if (!split_last_ext(path, &ext, &elen))
 		return 0;
 	for (i = 0; content[i]; i++)
-		if (eq_n(dot + 1, (size_t)(last + n - dot - 1), content[i]))
+		if (eq_n(ext, elen, content[i]))
 			return 1;
 	return 0;
 }
@@ -636,7 +638,9 @@ int fdl_manifest_load(fdl_manifest_t *m, const uint8_t *data, size_t len, const 
 	 * mod's validly signed manifest) */
 	if (strlen(tree) > 32)
 		return set_err(err, errlen, "bad tree name"), 0;
-	tl = (size_t)sprintf(treeline, "tree %s", tree);
+	tl = (size_t)snprintf(treeline, sizeof(treeline), "tree %s", tree);
+	if (tl >= sizeof(treeline))
+		return set_err(err, errlen, "bad tree name"), 0;
 	if (body - HDR_LEN < tl + 1 || memcmp(data + HDR_LEN, treeline, tl) || (data[HDR_LEN + tl] != '\n' && data[HDR_LEN + tl] != ' '))
 		return set_err(err, errlen, "manifest is for another tree"), 0;
 	start = HDR_LEN + tl;
@@ -748,7 +752,11 @@ static uint32_t le32(const uint8_t *p)
 
 int fdl_magic_ok(const char *path, const uint8_t *h, size_t n, uint32_t size)
 {
-	const char *ext = strrchr(path, '.');
+	const char *p, *last = path, *ext;
+	for (p = path; *p; p++)
+		if (is_sep((unsigned char)*p))
+			last = p + 1;
+	ext = strrchr(last, '.');
 	if (!ext)
 		return 0;
 	ext++;
@@ -768,7 +776,7 @@ int fdl_magic_ok(const char *path, const uint8_t *h, size_t n, uint32_t size)
 	if (EXT("tga"))
 		return n >= 3 && h[1] <= 1 && (h[2] == 1 || h[2] == 2 || h[2] == 3 || h[2] == 9 || h[2] == 10 || h[2] == 11);
 	if (EXT("mp3"))
-		return n >= 3 && (!memcmp(h, "ID3", 3) || (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0));
+		return (n >= 3 && !memcmp(h, "ID3", 3)) || (n >= 2 && h[0] == 0xFF && (h[1] & 0xE0) == 0xE0);
 	if (EXT("txt") || EXT("res"))
 		return 1;				/* NUL bytes are rejected while streaming */
 #undef EXT

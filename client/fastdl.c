@@ -97,6 +97,10 @@ static CmdArgv_t Cmd_Argv;
 static FILE *g_log;
 static CRITICAL_SECTION g_log_lock;
 static char g_dir[MAX_PATH];		/* folder of this DLL = Half-Life folder, independent of the cwd */
+static char g_self[MAX_PATH];		/* full path of this DLL, logged by HookThread (never fopen in DllMain) */
+static char g_exe[MAX_PATH];		/* full path of host process */
+static DWORD g_pin_err;				/* non-zero if module pinning failed in DllMain */
+static ULONGLONG g_start_up;		/* process uptime (ms) when DllMain ran */
 static HINTERNET g_inet;
 static session_t g_sess;
 static int g_debug;
@@ -498,23 +502,34 @@ done:
 }
 
 /* Runs the job with a deadline. On timeout the handles are closed to unblock the worker; if it still
- * does not finish, it is abandoned (it frees itself) and the job counts as failed. */
-static int RunJob(job_t *j, DWORD ms)
+ * does not finish, it is abandoned (it frees itself) and the job counts as failed. The error string
+ * and transport flag are returned through caller-owned outputs so the engine thread never races with
+ * an abandoned worker on j->fail / j->ok / j->transport. */
+static int RunJob(job_t *j, DWORD ms, char *err, size_t errlen, int *transport)
 {
 	HANDLE t;
 	DWORD r;
 
+	if (err && errlen)
+		err[0] = 0;
+	if (transport)
+		*transport = 0;
 	j->refs = 2;
 	t = CreateThread(NULL, 0, JobThread, j, 0, NULL);
 	if (!t)
 	{
 		j->refs = 1;
-		strcpy(j->fail, "no thread");
+		if (err && errlen)
+		{
+			_snprintf(err, errlen - 1, "no thread");
+			err[errlen - 1] = 0;
+		}
 		return 0;
 	}
 	r = WaitForSingleObject(t, ms);
 	if (r != WAIT_OBJECT_0)
 	{
+		const char *msg;
 		InterlockedExchange(&j->abort, 1);
 		Unpublish(&j->req);
 		r = WaitForSingleObject(t, 300);
@@ -530,17 +545,34 @@ static int RunJob(job_t *j, DWORD ms)
 		{
 			/* closing the root handle ends everything below it, also WinINet draining the rest of an
 			 * endless response; NewJob opens a new one, but only once this worker has ended */
-			strcpy(j->fail, "timeout (abandoned)");
+			msg = "timeout (abandoned)";
 			if (g_inet)
 				InternetCloseHandle(g_inet);
 			g_inet = NULL;
 			g_sess.conn = NULL;
 		}
 		else
-			strcpy(j->fail, "timeout");
-		j->ok = 0;
+			msg = "timeout";
+		if (err && errlen)
+		{
+			_snprintf(err, errlen - 1, "%s", msg);
+			err[errlen - 1] = 0;
+		}
+		CloseHandle(t);
+		return 0;
 	}
 	CloseHandle(t);
+	/* worker has exited: safe to read j->ok, j->fail and j->transport */
+	if (!j->ok)
+	{
+		if (err && errlen)
+		{
+			_snprintf(err, errlen - 1, "%s", j->fail);
+			err[errlen - 1] = 0;
+		}
+		if (transport)
+			*transport = j->transport;
+	}
 	return j->ok;
 }
 
@@ -549,7 +581,7 @@ static job_t *NewJob(const char *object)
 	static int told;
 	job_t *j;
 	/* no new transfer while an abandoned worker still runs: at most one stray thread per process */
-	if (g_workers > 0)
+	if (InterlockedCompareExchange(&g_workers, 0, 0) > 0)
 	{
 		if (!told)
 			Log("fastdl: previous transfer still running, no new HTTP request until it ends\n");
@@ -643,6 +675,7 @@ static int SerialFresh(uint64_t serial)
 	strcpy(seen[i].host, g_sess.url.host);
 	seen[i].port = g_sess.url.port;
 	_snprintf(seen[i].tree, sizeof(seen[i].tree) - 1, "%s", tree);
+	seen[i].tree[sizeof(seen[i].tree) - 1] = 0;
 	seen[i].serial = serial;
 	return 1;
 }
@@ -652,11 +685,11 @@ static int SerialFresh(uint64_t serial)
  * (and the burst budget). */
 static int LoadManifest(void)
 {
-	char err[64];
+	char err[96];
 	fdl_manifest_t m;
 	DWORD left = BurstLeft(), t0 = GetTickCount(), total, used;
 	job_t *j;
-	int ok, attempt;
+	int ok, attempt, transport = 0;
 
 	g_sess.man_time = t0;		/* also after a failure: no retry storm */
 	if (left < 1000)
@@ -671,11 +704,11 @@ static int LoadManifest(void)
 		if (!j)
 			return 0;
 		j->max = FDL_MANIFEST_MAX;
-		if (RunJob(j, total - used))
+		if (RunJob(j, total - used, err, sizeof(err), &transport))
 			break;
-		Log("fastdl: manifest (attempt %d): %s\n", attempt, j->fail);
+		Log("fastdl: manifest (attempt %d): %s\n", attempt, err);
 		used = GetTickCount() - t0;
-		if (attempt == 2 || !j->transport || used + MANIFEST_RETRY_PAUSE_MS + 1000 > total)
+		if (attempt == 2 || !transport || used + MANIFEST_RETRY_PAUSE_MS + 1000 > total)
 		{
 			JobRelease(j);
 			return 0;
@@ -837,11 +870,16 @@ static void CleanTemp(void)
 	GetSystemTimeAsFileTime(&now);
 	do
 	{
-		unsigned long pid = strtoul(fd.cFileName + 7, NULL, 10);
+		char *end = NULL;
+		unsigned long pid = strtoul(fd.cFileName + 7, &end, 10);
+		ULONGLONG now64, mtime64;
 		if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 			continue;
-		age = ((((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime)
-			- (((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime)) / 10000000;
+		if (!pid || !end || *end != '-')
+			continue;		/* not our fastdl-<pid>-<n>.tmp pattern */
+		now64 = ((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime;
+		mtime64 = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+		age = now64 > mtime64 ? (now64 - mtime64) / 10000000 : 0;
 		if (pid == GetCurrentProcessId())
 			continue;
 		if (age < 1800)
@@ -927,7 +965,7 @@ static int SessionFor(void)
 
 static int Fetch(const fdl_entry_t *e)
 {
-	char esc[3 * FDL_PATH_MAX + 1], final[MAX_PATH];
+	char esc[3 * FDL_PATH_MAX + 1], final[MAX_PATH], jerr[96];
 	ULARGE_INTEGER freeb;
 	DWORD t0 = GetTickCount(), left = BurstLeft(), budget;
 	job_t *j;
@@ -955,14 +993,18 @@ static int Fetch(const fdl_entry_t *e)
 
 	j = NewJob(esc);
 	if (!j)
+	{
+		CountError("HTTP worker unavailable");
 		return 0;
+	}
 	j->expect = j->max = e->size;
 	j->text = fdl_is_text(e->path);
 	/* temp file in the game folder root (same volume, no directories created before verification) */
 	_snprintf(j->tmp, sizeof(j->tmp) - 1, "%sfastdl-%lu-%u.tmp", g_sess.root, GetCurrentProcessId(), ++g_sess.tmpseq);
+	j->tmp[sizeof(j->tmp) - 1] = 0;
 
-	if (!RunJob(j, budget))
-		fail = j->fail;
+	if (!RunJob(j, budget, jerr, sizeof(jerr), NULL))
+		fail = jerr;
 	else if (j->got != e->size)
 		fail = "incomplete";
 	else if (crypto_verify32(j->hash, e->hash) != 0)
@@ -1053,8 +1095,17 @@ static int CheckResource(const char *filename)
 	fdl_class_t cls;
 
 	if (n >= sizeof(name))
+	{
 		/* longer than any allowed resource: never fetched; still refuse it if it is unsafe */
-		return EngineNameUnsafe(filename, n) || fdl_classify(filename, &limit) == FDL_BLOCK;
+		int blocked = EngineNameUnsafe(filename, n) || fdl_classify(filename, &limit) == FDL_BLOCK;
+		if (blocked)
+		{
+			Log("fastdl: blocked unsafe download %s\n", Safe(filename, safe, sizeof(safe)));
+			if (Con_Printf)
+				Con_Printf("fastdl: blocked unsafe download %s\n", Safe(filename, safe, sizeof(safe)));
+		}
+		return blocked;
+	}
 	memcpy(name, filename, n + 1);
 	cls = EngineNameUnsafe(name, n) ? FDL_BLOCK : fdl_classify(name, &limit);
 	if (g_debug)
@@ -1261,7 +1312,10 @@ static BYTE *MakeTramp(DWORD target, const BYTE *prologue, int len)
 	t[len] = 0xE9;
 	*(DWORD *)(t + len + 1) = (target + len) - (DWORD)(t + len + 5);
 	if (!VirtualProtect(t, 32, PAGE_EXECUTE_READ, &old))
+	{
+		VirtualFree(t, 0, MEM_RELEASE);
 		return NULL;
+	}
 	return t;
 }
 
@@ -1417,11 +1471,23 @@ static int InstallHook(void)
 		Cmd_Argv = (e.flags & ENG_EXPORTS) ? (CmdArgv_t)(DWORD)GetProcAddress(mod, "Cmd_Argv") : NULL;
 		g_cmd_add = (e.flags & ENG_EXPORTS) ? (DWORD)GetProcAddress(mod, "Cmd_AddCommand") : 0;
 		/* the file write guard first: from then on nothing unsafe is written, even if the second patch fails */
-		ok = (!e.copyfile.addr || Patch(e.copyfile.addr, e.copyfile.prologue, Hook_CopyFileFragments))
-			&& Patch(e.check.addr, e.check.prologue, CheckHook(&e));
-		ResumeOthers(th, n);
-		if (!ok)
-			return 0;
+		{
+			int cf_ok = !e.copyfile.addr || Patch(e.copyfile.addr, e.copyfile.prologue, Hook_CopyFileFragments);
+			ok = cf_ok && Patch(e.check.addr, e.check.prologue, CheckHook(&e));
+			if (!cf_ok)
+			{
+				g_eng = NULL;
+				g_tramp = NULL;
+				g_tramp_cf = NULL;
+			}
+			ResumeOthers(th, n);
+			if (!ok)
+			{
+				if (t1) VirtualFree(t1, 0, MEM_RELEASE);
+				if (!cf_ok && t2) VirtualFree(t2, 0, MEM_RELEASE);
+				return 0;
+			}
+		}
 		Log("fastdl: hooked %s (base %08lx): %s at %08lx, push guard %s%08lx, %lu ms after load (thread %lu)\n",
 			e.name, (DWORD)mod, e.api == API_CHECKORDOWNLOAD_NAME ? "CL_CheckOrDownloadFile" : "CL_CheckFile",
 			e.check.addr, e.copyfile.addr ? "at " : "not needed ", e.copyfile.addr, GetTickCount() - g_loaded,
@@ -1474,13 +1540,20 @@ static void LogEngineBytes(void)
 	}
 }
 
-/* Watchdog for the life of the process: installs the hook once the engine is mapped, and again if
- * hl.exe maps a fresh engine (renderer change, restart) - protection must not silently disappear. */
+/* Watchdog for the life of the process: logs startup outside the loader lock, installs the hook once
+ * the engine is mapped, and re-hooks if hl.exe maps a fresh engine (renderer change, restart) -
+ * protection must not silently disappear. */
 static DWORD WINAPI HookThread(LPVOID arg)
 {
 	int warned = 0;
 	DWORD start = GetTickCount();
 	(void)arg;
+	Log("=== FastDL-WON %s session start ===\n", FASTDL_VERSION);
+	Log("FastDL-WON %s loaded: %s, process %s, %lu ms after process start, thread %lu, engine %s%s\n", FASTDL_VERSION, g_self, g_exe,
+		(unsigned long)g_start_up, GetCurrentThreadId(), EngineMapped() ? "mapped" : "not mapped yet",
+		g_debug ? ", debug" : "");
+	if (g_pin_err)
+		Log("fastdl: could not pin the module (%lu)\n", g_pin_err);
 	for (;;)
 	{
 		if (!g_eng || !HookIntact())
@@ -1500,7 +1573,7 @@ static DWORD WINAPI HookThread(LPVOID arg)
 		}
 		else
 			EnsureCommand();
-		Sleep(GetTickCount() - start < 120000 ? 100 : 1000);
+		Sleep(GetTickCount() - start < 120000 ? 50 : 1000);
 	}
 	return 0;
 }
@@ -1514,11 +1587,10 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 	(void)reserved;
 	if (reason == DLL_PROCESS_ATTACH)
 	{
-		char exe[MAX_PATH], self[MAX_PATH], dbg[MAX_PATH], *slash;
+		char dbg[MAX_PATH], *slash;
 		HANDLE t;
 		HMODULE pin;
 		FILETIME ct, xt, kt, ut, now;
-		ULONGLONG up = 0;
 		g_loaded = GetTickCount();
 		DisableThreadLibraryCalls(inst);
 		InitializeCriticalSection(&g_log_lock);
@@ -1530,39 +1602,34 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 		if (!GetModuleFileNameA(inst, g_dir, sizeof(g_dir) - 1))
 			return TRUE;
 		g_dir[sizeof(g_dir) - 1] = 0;
-		memcpy(self, g_dir, sizeof(self));
+		memcpy(g_self, g_dir, sizeof(g_self));
 		slash = strrchr(g_dir, '\\');
 		if (slash) slash[1] = 0; else g_dir[0] = 0;
-		exe[0] = 0;
-		GetModuleFileNameA(NULL, exe, sizeof(exe) - 1);
-		exe[sizeof(exe) - 1] = 0;
+		g_exe[0] = 0;
+		GetModuleFileNameA(NULL, g_exe, sizeof(g_exe) - 1);
+		g_exe[sizeof(g_exe) - 1] = 0;
 		ModPath(dbg, sizeof(dbg), "fastdl.debug");
 		g_debug = GetFileAttributesA(dbg) != INVALID_FILE_ATTRIBUTES;
 		GetSystemTimeAsFileTime(&now);
 		if (GetProcessTimes(GetCurrentProcess(), &ct, &xt, &kt, &ut))
-			up = ((((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime) - (((ULONGLONG)ct.dwHighDateTime << 32) | ct.dwLowDateTime)) / 10000;
-		Log("=== FastDL-WON %s session start ===\n", FASTDL_VERSION);
-		Log("FastDL-WON %s loaded: %s, process %s, %lu ms after process start, thread %lu, engine %s%s\n", FASTDL_VERSION, self, exe,
-			(unsigned long)up, GetCurrentThreadId(), EngineMapped() ? "mapped" : "not mapped yet",
-			g_debug ? ", debug" : "");
+		{
+			ULONGLONG n64 = ((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime;
+			ULONGLONG c64 = ((ULONGLONG)ct.dwHighDateTime << 32) | ct.dwLowDateTime;
+			g_start_up = n64 > c64 ? (n64 - c64) / 10000 : 0;
+		}
 
 		/* wsock32.dll (process start) and fastdl.asi (Miles) may both be installed: one hook per
 		 * process. The marker lives in this process's environment, out of reach of other processes. */
 		if (GetEnvironmentVariableA("FASTDL_ACTIVE", dbg, sizeof(dbg)))
-		{
-			Log("fastdl: another fastdl instance is active in this process, this one stays idle\n");
 			return TRUE;
-		}
 		SetEnvironmentVariableA("FASTDL_ACTIVE", "1");
 		/* Miles frees its *.asi providers in AIL_shutdown (voice_miles.dll calls it when the last voice
 		 * codec goes away, seen around a reconnect): pinned, the hooks and the watchdog never point into an
 		 * unmapped image, and the next AIL_startup gets this instance back without a new DllMain. */
-		if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)DllMain, &pin)
-			&& !LoadLibraryA(self))		/* a reference that is never released */
-			Log("fastdl: could not pin the module (%lu)\n", GetLastError());
-		/* hook right away if the engine is already running (load during voice setup on the engine thread);
-		 * otherwise the watchdog hooks once the engine is mapped */
-		InstallHook();
+		if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)DllMain, &pin))
+			g_pin_err = GetLastError();
+		/* Avoid SuspendThread / file I/O under the Windows loader lock: HookThread logs and installs
+		 * the hook immediately once DllMain returns. */
 		t = CreateThread(NULL, 0, HookThread, NULL, 0, NULL);
 		if (t)
 			CloseHandle(t);

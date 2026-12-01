@@ -2,7 +2,7 @@
  * fastdl engine rows: what the plugin needs to know about one engine DLL build. The rows themselves are in
  * engines.h (generated, see the comment tables there). A row matches only if every check passes: PE header
  * (module rows), every signature, the export cross-checks (ENG_EXPORTS) and the data checks (cl_allowdownload
- * cvar_t name, cmd_functions list). Needs DWORD/WORD/BYTE (windows.h, or the typedefs of test/test_engines.c).
+ * cvar_t name, cmd_functions list). Requires DWORD/WORD/BYTE (windows.h).
  */
 #ifndef FASTDL_ENGINE_H
 #define FASTDL_ENGINE_H

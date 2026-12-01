@@ -1,5 +1,5 @@
 /* Engine rows for fastdl.c, generated from the reverse engineering data of the 1.0 / 1.1 surveys.
- * test/rows.sh checks every row against the engine DLLs (signatures, relocations, data, exports).
+ * Every row is verified at runtime against the loaded engine DLLs (signatures, relocations, data, exports).
  * Row format: engine_t in engine.h. Module rows (module != NULL): every address is an RVA, the image is
  * relocated at run time. Blob rows (module == NULL): absolute VAs at the fixed blob base. */
 
