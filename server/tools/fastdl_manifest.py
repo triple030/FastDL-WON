@@ -11,10 +11,10 @@
 
 The manifest lists BLAKE2b-256, size and path of every file the client may fetch and is signed with
 the key; the client only downloads files that are listed and match. Path rules and size limits mirror
-client/fastdl/core.c (fdl_classify) - files outside them are skipped with a warning, because the
+client/core.c (fdl_classify) - files outside them are skipped with a warning, because the
 client would reject the whole manifest otherwise.
 """
-import hashlib, os, re, sys, tempfile, time
+import argparse, hashlib, os, re, sys, tempfile, time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 
@@ -61,7 +61,10 @@ def load_key(path):
     if os.stat(path).st_mode & 0o077:
         sys.exit(f'{path} is readable or writable by other users - chmod 600 it (and treat it as leaked if it was exposed)')
     with open(path, 'rb') as f:
-        return serialization.load_pem_private_key(f.read(), password=None)
+        key = serialization.load_pem_private_key(f.read(), password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        sys.exit(f'{path} is not an Ed25519 private key')
+    return key
 
 
 def pubhex(key):
@@ -143,7 +146,7 @@ def build(root, keyfile, tree, prune=False, serial=None):
                 drop.append(full)
                 continue
             lim = limit_for(rel)
-            size = os.path.getsize(full)
+            size = st.st_size
             if lim is None or size == 0 or size > lim:
                 skipped.append((rel, 'type/path not allowed' if lim is None else f'size {size} (limit {lim})'))
                 drop.append(full)
@@ -156,13 +159,18 @@ def build(root, keyfile, tree, prune=False, serial=None):
             h = hashlib.blake2b(digest_size=32)
             n, head, nul = 0, b'', False
             text = rel.lower().endswith(('.txt', '.res'))
-            with open(full, 'rb') as f:
-                for chunk in iter(lambda: f.read(1 << 20), b''):
-                    h.update(chunk)
-                    if not head:
-                        head = chunk[:16]
-                    nul = nul or (text and b'\0' in chunk)
-                    n += len(chunk)
+            try:
+                with open(full, 'rb') as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b''):
+                        h.update(chunk)
+                        if len(head) < 16:
+                            head += chunk[:16 - len(head)]
+                        nul = nul or (text and b'\0' in chunk)
+                        n += len(chunk)
+            except OSError as exc:
+                skipped.append((rel, f'read failed ({exc.strerror or exc})'))
+                drop.append(full)
+                continue
             if n != size:
                 sys.exit(f'{rel} changed while building the manifest - run again')
             if nul or not magic_ok(rel, head, size):
@@ -201,14 +209,26 @@ def build(root, keyfile, tree, prune=False, serial=None):
     print(f'{root}/fastdl.manifest: {len(entries)} files, {len(data)} bytes, {len(skipped)} skipped; key {pubhex(key)}')
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Signed file manifest tool for FastDL-WON.')
+    sub = parser.add_subparsers(dest='cmd', required=True)
+    p_gen = sub.add_parser('keygen', help='create an Ed25519 key (mode 0600) and print its public key')
+    p_gen.add_argument('keyfile')
+    p_pub = sub.add_parser('pubkey', help='print the public key (value for sv_won_dlkey)')
+    p_pub.add_argument('keyfile')
+    p_bld = sub.add_parser('build', help='build and sign WEBROOT/fastdl.manifest')
+    p_bld.add_argument('--prune', action='store_true', help='delete files and symlinks not listed in the manifest')
+    p_bld.add_argument('webroot')
+    p_bld.add_argument('keyfile')
+    p_bld.add_argument('tree')
+    args = parser.parse_args(argv)
+    if args.cmd == 'keygen':
+        keygen(args.keyfile)
+    elif args.cmd == 'pubkey':
+        print(pubhex(load_key(args.keyfile)))
+    elif args.cmd == 'build':
+        build(args.webroot, args.keyfile, args.tree, prune=args.prune)
+
+
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == 'keygen':
-        keygen(sys.argv[2])
-    elif len(sys.argv) == 3 and sys.argv[1] == 'pubkey':
-        print(pubhex(load_key(sys.argv[2])))
-    elif len(sys.argv) == 5 and sys.argv[1] == 'build':
-        build(sys.argv[2], sys.argv[3], sys.argv[4])
-    elif len(sys.argv) == 6 and sys.argv[1] == 'build' and sys.argv[2] == '--prune':
-        build(sys.argv[3], sys.argv[4], sys.argv[5], prune=True)
-    else:
-        sys.exit(__doc__)
+    main()

@@ -50,6 +50,7 @@ validate() {
 	local item name dir real
 	declare -A seen=()
 	[ -n "${FASTDL_TREES:-}" ] || { e "FASTDL_TREES is empty (e.g. FASTDL_TREES=\"cstrike=cstrike\")"; return; }
+	set -f
 	for item in $FASTDL_TREES; do
 		name=${item%%=*}; dir=${item#*=}; [[ "$dir" == /* ]] || dir=$DATA/$dir
 		if [ "$name" = "$item" ] || [ -z "$dir" ]; then e "FASTDL_TREES: '$item' is not name=dir"; continue; fi
@@ -72,6 +73,7 @@ validate() {
 		[ -n "${DIR[$name]+x}" ] || { e "FASTDL_SERVERCFG: '$name' is not a tree in FASTDL_TREES"; continue; }
 		CFG[$name]=${item#*=}; [[ "${CFG[$name]}" == /* ]] || CFG[$name]=$DATA/${CFG[$name]}
 	done
+	set +f
 	if [ -f "$KEY" ]; then
 		[ $(( 0$(stat -c %a "$KEY") & 077 )) -eq 0 ] || e "$KEY is readable or writable by other users - chmod 600 it (and treat it as leaked if it was exposed)"
 		python3 "$T/fastdl_manifest.py" pubkey "$KEY" >/dev/null 2>&1 || e "$KEY is not a valid signing key"
@@ -102,11 +104,11 @@ check() {
 		fi
 		url=$(cfgval "$cfg" sv_won_downloadurl); key=$(cfgval "$cfg" sv_won_dlkey); before=$((err + warn))
 		if [ -z "$url" ]; then e "$cfg: sv_won_downloadurl is not set"; continue; fi
-		seg=$(printf '%s' "$url" | sed 's#/*$##; s#.*/##' | tr 'A-Z' 'a-z')
+		seg=$(printf '%s' "$url" | sed 's#/*$##; s#.*/##')
 		if ! [[ "$(printf '%s' "$url" | tr 'A-Z' 'a-z')" =~ ^https?://[^/]+/ ]]; then
 			e "$cfg: sv_won_downloadurl \"$url\" must be http://host[:port]/$name"
 		elif [ "$seg" != "$name" ]; then
-			e "$cfg: sv_won_downloadurl \"$url\" ends in '$seg', but this server's tree is '$name'"
+			e "$cfg: sv_won_downloadurl \"$url\" ends in '$seg', but this server's tree is '$name' (case-sensitive)"
 		fi
 		if [ -z "$key" ]; then e "$cfg: sv_won_dlkey is not set"
 		elif [ "$(printf '%s' "$key" | tr 'A-F' 'a-f')" != "$pub" ]; then e "$cfg: sv_won_dlkey does not match the signing key ($pub)"; fi
@@ -144,9 +146,15 @@ build)
 	fi
 	if [ -f "$KEY" ]; then
 		pub=$(python3 "$T/fastdl_manifest.py" pubkey "$KEY")
+		scheme=${PUBLIC_SCHEME:-http}
+		port=${PUBLIC_PORT:-${PORT:-27980}}
+		portpart=":$port"
+		if { [ "$scheme" = "http" ] && [ "$port" = "80" ]; } || { [ "$scheme" = "https" ] && [ "$port" = "443" ]; }; then
+			portpart=""
+		fi
 		for name in "${ORDER[@]}"; do
-			printf '// %s (%s)\nsv_won_downloadurl "%s://%s:%s/%s"\nsv_won_dlkey "%s"\n' "$name" "${DIR[$name]}" \
-				"${PUBLIC_SCHEME:-http}" "${PUBLIC_HOST:-<this host>}" "${PUBLIC_PORT:-${PORT:-27980}}" "$name" "$pub"
+			printf '// %s (%s)\nsv_won_downloadurl "%s://%s%s/%s"\nsv_won_dlkey "%s"\n' "$name" "${DIR[$name]}" \
+				"$scheme" "${PUBLIC_HOST:-<this host>}" "$portpart" "$name" "$pub"
 		done > "$(dirname "$KEY")/sv_won_dlkey.cfg"
 		cat "$(dirname "$KEY")/sv_won_dlkey.cfg"
 	fi

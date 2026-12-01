@@ -66,6 +66,12 @@ public plugin_cfg()
 	set_task(POLL_SECS, "TaskPoll", 0, "", 0, "b");
 }
 
+public plugin_pause()
+{
+	if (!g_engineOwned)
+		Withdraw();
+}
+
 public TaskPoll()
 {
 	Update(false);
@@ -115,7 +121,13 @@ Update(bool:force)
 	if (!force && equal(seen, g_lastSeen))
 	{
 		if (g_mode == MODE_PLUGIN && !(InfoMatches(KEY, g_pubUrl) && InfoMatches(KEY_DLKEY, g_pubKey)))
-			Publish(g_pubUrl, g_pubKey);
+		{
+			if (!Publish(g_pubUrl, g_pubKey))
+			{
+				log_amx("%s", g_status);
+				g_lastSeen[0] = 0;		// retry on next poll/connect in case serverinfo frees up
+			}
+		}
 		return;
 	}
 	copy(g_lastSeen, charsmax(g_lastSeen), seen);
@@ -388,7 +400,7 @@ PrintStatus(id)
 
 Out(id, const fmt[], any:...)
 {
-	new line[192];
+	new line[256];
 	vformat(line, charsmax(line), fmt, 3);
 	if (id)
 		console_print(id, "%s", line);

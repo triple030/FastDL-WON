@@ -81,6 +81,7 @@ services:
       # creates this container, and the build hands them to the data owner before it writes anything
       - { type: bind, source: "${DATA_DIR:-../config}/fastdl-won/dl", target: /usr/share/nginx/html, read_only: true, bind: { create_host_path: true } }
       - { type: bind, source: ./web/fastdl.conf, target: /etc/nginx/conf.d/default.conf, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./web/fastdl-common.inc, target: /etc/nginx/fastdl-common.inc, read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${DATA_DIR:-../config}/fastdl-won/logs", target: /var/log/fastdl, bind: { create_host_path: true } }
     read_only: true
     tmpfs:
