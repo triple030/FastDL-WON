@@ -16,7 +16,8 @@ G=$(readlink $W/dl/cstrike)
 ln -s /etc/passwd $W/dl/cstrike/maps/sym.bsp; printf X > $W/dl/cstrike/maps/.hidden.bsp	# planted after the build
 docker run -d --name $N --network none --user 101:101 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs /var/cache/nginx:size=16m,uid=101,gid=101 --tmpfs /run:size=1m,uid=101,gid=101 --tmpfs /tmp:size=1m,uid=101,gid=101 \
-  -v $W/dl:/usr/share/nginx/html:ro -v $S/web/fastdl.conf:/etc/nginx/conf.d/default.conf:ro -v $W/logs:/var/log/fastdl $IMG >/dev/null || exit 1
+  -v $W/dl:/usr/share/nginx/html:ro -v $S/web/fastdl.conf:/etc/nginx/conf.d/default.conf:ro \
+  -v $S/web/fastdl-common.inc:/etc/nginx/fastdl-common.inc:ro -v $W/logs:/var/log/fastdl $IMG >/dev/null || exit 1
 sleep 1
 req() {	# req WANT PATH [UA] [extra wget args]
 	local want=$1 p=$2 ua=${3-FastDL-WON/1.0} got; shift $(( $# < 3 ? $# : 3 ))
@@ -31,6 +32,8 @@ req 404 /cstrike/maps/sym.bsp; req 404 /cstrike/maps/.hidden.bsp; req 404 /cstri
 req 404 /$G/maps/ok.bsp; req 404 /.cstrike.skipped; req 404 /.cstrike.lock; req 404 /cstrike/; req 404 /cstrike/maps/; req 404 /
 req 404 /cstrike/server.cfg; req 404 /cstrike/maps/../../.cstrike.skipped; req 404 /cstrike/%2e%2e/.cstrike.skipped
 req 400 /cstrike/maps/ok.bsp%00.txt; req 404 /cstrike/maps/ok.BSP; req 204 /healthz
+mkdir -p $W/dl/cstrike/models; printf 'RIFFxxxxWAVE' > $W/dl/cstrike/models/wrong.wav
+req 404 /cstrike/models/wrong.wav										# wrong extension for directory
 req 404 /cstrike/maps/key.txt											# key: mode 0600, nginx cannot read it
-req 404 /cstrike/maps/cfg.txt											# GAP: hardlinked server.cfg is listed and served
+req 404 /cstrike/maps/cfg.txt											# hardlinked server.cfg is skipped and never served
 exit $bad

@@ -1,7 +1,6 @@
-/* Review 1 (pre-release): negative tests for every client rule, included by test_core.c.
+/* Pre-release negative tests for every client rule, included by test_core.c.
  * Signed manifests are built in memory with a fixed test key (monocypher), so every parser branch is
- * reached with a valid signature. HARDEN marks a stricter rule suggested by the review (REVIEW.md): it is
- * reported, not counted as a failure, because the current behaviour is safe for another reason. */
+ * reached with a valid signature. HARDEN marks optional stricter checks reported without failing the suite. */
 
 static int hardening;
 #define HARDEN(c, what) do { if (!(c)) { hardening++; printf("  harden %s:%d: %s\n", __FILE__, __LINE__, what); } } while (0)

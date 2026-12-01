@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Review 2 (independent pass): negative tests of the builder against a hostile data folder.
-usage: python3 -I tools/test_review2.py
-Tests named test_gap_* describe a rule the tools do not enforce yet (REVIEW.md, review2) and fail until fixed."""
+"""Negative tests of the builder against a hostile data folder.
+usage: python3 -I tools/test_review2.py"""
 import os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -286,7 +286,14 @@ static void test_magic(void)
 	}
 	/* MZ starts with 'M', BMP with 'B': a PE renamed .bmp is refused */
 	CHECK(!fdl_magic_ok("gfx/a.bmp", mz, sizeof(mz), 100));
-	/* NOTE: .txt/.res accept any content here (NUL bytes are refused while streaming) - see finding R2-1 */
+	/* dot in directory component must not be mistaken for a file extension */
+	{
+		static const uint8_t bsp[] = { 30, 0, 0, 0 };
+		static const uint8_t mp3_sync[] = { 0xFF, 0xFB };
+		CHECK(!fdl_magic_ok("maps.bsp/noext", bsp, sizeof(bsp), 4));
+		CHECK(fdl_magic_ok("media/a.mp3", mp3_sync, sizeof(mp3_sync), 2));
+	}
+	/* .txt/.res accept any content here (NUL bytes are refused while streaming) */
 	CHECK(fdl_magic_ok("maps/a.txt", cfg, sizeof(cfg) - 1, 100));
 }
 

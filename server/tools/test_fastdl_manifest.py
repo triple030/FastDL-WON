@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for the server tools (review 1): fastdl_manifest.py rules and build, mkfastdl.sh against a hostile
-mod folder, static checks of the compose and nginx files.  usage: python3 -I tools/test_fastdl_manifest.py
-Tests named test_gap_* describe a rule the tools do not enforce yet (REVIEW.md) and fail until it is fixed."""
+"""Tests for the server tools: fastdl_manifest.py rules and build, mkfastdl.sh against a hostile
+mod folder, and static checks of the compose and nginx files.  usage: python3 -I tools/test_fastdl_manifest.py"""
 import hashlib, os, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,9 +48,8 @@ class Rules(unittest.TestCase):
                        ('gfx/env/a.tga', 16 << 20), ('overviews/a.txt', 256 << 10), ('maps/' + 'a' * 191 + '.bsp', 64 << 20)]:
             self.assertEqual(fm.limit_for(p), lim, p)
 
-    def test_gap_tree_name_newline(self):
-        # TREE uses re.match with '$', which also matches before a final newline: "a\n" is accepted and the
-        # manifest gets an empty line after the tree line (every client rejects it)
+    def test_tree_name_newline_refused(self):
+        # TREE uses \Z instead of '$', so a trailing newline is rejected
         self.assertIsNone(fm.TREE.match('a\n'))
 
     def test_tree_names(self):
@@ -138,14 +136,13 @@ class Build(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.build(tree=t)
 
-    def test_gap_content_matches_type(self):
-        # a config renamed to an allowed type is published today; the client would reject it after the
-        # download ("unexpected file content", counts as an error) - the builder should skip it
+    def test_content_matches_type(self):
+        # a config renamed to an allowed type must be skipped by the builder
         write(f'{self.root}/maps/backup.bsp', b'rcon_password "secret"\n')
         write(f'{self.root}/maps/ok.bsp', BSP)
         self.assertEqual([p for _, _, p in self.build()], ['maps/ok.bsp'])
 
-    def test_gap_world_readable_key_refused(self):
+    def test_world_readable_key_refused(self):
         os.chmod(self.key, 0o644)
         write(f'{self.root}/maps/ok.bsp', BSP)
         with self.assertRaises(SystemExit):
@@ -211,18 +208,30 @@ class MkFastdl(unittest.TestCase):
             r = subprocess.run([os.path.join(HERE, 'mkfastdl.sh'), n, self.mod], env=env, capture_output=True)
             self.assertNotEqual(r.returncode, 0, n)
 
-    def test_gap_hardlinked_config_not_published(self):
-        # a hardlink of server.cfg (rcon_password) under an allowed name is published and served today
+    def test_hardlinked_config_not_published(self):
+        # a hardlink of server.cfg (rcon_password) under an allowed name must not be published
         os.link(f'{self.mod}/server.cfg', f'{self.mod}/maps/notes.txt')
         os.link(f'{self.mod}/server.cfg', f'{self.mod}/maps/fake.bsp')
         self.assertEqual(self.run_mk().returncode, 0)
         self.assertEqual(self.tree_files(), ['fastdl.manifest', 'maps/-rf.bsp', 'maps/ok.bsp'])
 
-    def test_gap_hardlinked_key_not_published(self):
+    def test_hardlinked_key_not_published(self):
         self.assertEqual(self.run_mk().returncode, 0)        # creates the key
         os.link(self.key, f'{self.mod}/maps/k.txt')
         self.assertEqual(self.run_mk().returncode, 0)
         self.assertNotIn('maps/k.txt', self.tree_files())
+
+    def test_compose_check_case_sensitive_tree(self):
+        self.assertEqual(self.run_mk().returncode, 0)
+        pub = fm.pubhex(fm.load_key(self.key))
+        data = os.path.join(self.d, 'data')
+        write(f'{self.mod}/server.cfg', f'sv_won_downloadurl "http://example.org:27980/CStrike"\nsv_won_dlkey "{pub}"\n'.encode())
+        env = dict(os.environ, FASTDL_DATA=data, FASTDL_KEYDIR=os.path.dirname(self.key), FASTDL_TREES='cstrike=cstrike')
+        r = subprocess.run([os.path.join(HERE, 'fastdl-compose.sh'), 'check'], env=env, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, 'uppercase tree segment must fail check')
+        write(f'{self.mod}/server.cfg', f'sv_won_downloadurl "http://example.org:27980/cstrike"\nsv_won_dlkey "{pub}"\n'.encode())
+        r = subprocess.run([os.path.join(HERE, 'fastdl-compose.sh'), 'check'], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class Deployment(unittest.TestCase):
@@ -242,6 +251,7 @@ class Deployment(unittest.TestCase):
         self.assertIn('user: "101:101"', web)
         self.assertIn('network_mode: none', build)
         self.assertRegex(web, r'source: "[^"]*/fastdl-won/dl", target: /usr/share/nginx/html, read_only: true')
+        self.assertIn('fastdl-common.inc', web)
         # the build starts as root only to chown the web service's new mount folders, then drops to the owner
         self.assertIn('cap_add: [CHOWN, SETUID, SETGID]', build)
         self.assertNotIn('cap_add', web)
@@ -249,14 +259,15 @@ class Deployment(unittest.TestCase):
         self.assertIn('@sha256:', web)
 
     def test_nginx(self):
+        common = self.read('web/fastdl-common.inc')
+        locs = [ln.strip() for ln in common.splitlines() if ln.strip().startswith('location')]
+        regex = [ln for ln in locs if ln.startswith('location ~')]
+        self.assertTrue(regex[0].startswith('location ~ /\\.'))            # dot files first: generations, .skipped
+        self.assertEqual(locs[-1], 'location / { return 404; }')
+        for k in ('autoindex off;', 'disable_symlinks on', 'GET|HEAD', 'client_max_body_size 1k;', 'types { }'):
+            self.assertIn(k, common)
         for f in ('web/fastdl.conf', 'web/fastdl-tls.conf'):
-            c = self.read(f)
-            locs = [ln.strip() for ln in c.splitlines() if ln.strip().startswith('location')]
-            regex = [ln for ln in locs if ln.startswith('location ~')]
-            self.assertTrue(regex[0].startswith('location ~ /\\.'), f)      # dot files first: generations, .skipped
-            self.assertEqual(locs[-1], 'location / { return 404; }')
-            for k in ('autoindex off;', 'disable_symlinks on', 'GET|HEAD', 'client_max_body_size 1k;', 'types { }'):
-                self.assertIn(k, c, f)
+            self.assertIn('include /etc/nginx/fastdl-common.inc;', self.read(f), f)
 
 
 if __name__ == '__main__':
