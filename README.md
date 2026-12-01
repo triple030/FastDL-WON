@@ -2,7 +2,7 @@
 
 HTTP FastDL for **Half-Life WON** and **Counter-Strike Retail** on WON servers.
 
-Instead of ingame dowloads at ~8 KB/, FastDL-WON downloads maps, models, sounds, sprites, and WADs from a web server in seconds. 
+Instead of in-game downloads at ~8 KB/s, FastDL-WON downloads maps, models, sounds, sprites, and WADs from a web server in seconds.
 
 Not compatible with Steam, Non-Steam, or Xash3D.
 
@@ -12,8 +12,8 @@ Download the latest release zip from the **Releases** page and drop one of the t
 
 | File | Works on | Notes |
 |---|---|---|
-| `wsock32.dll` | HL `1.0.0.5` - `1.1.1.0`, CS Retail `1.0` - `1.5` | Works on every WON version and loads right at startup. Required for HL `< 1.1.0.8` and CS `1.0` - `1.3`. |
-| `fastdl.asi` | HL `1.1.0.8` - `1.1.1.0`, CS Retail `1.4` - `1.5` | Alternative method loaded by the Miles Sound System (`Mss32.dll`). 
+| `wsock32.dll` | HL 1.0.0.5 - 1.1.1.0, CS Retail 1.0 - 1.5 | Works on every WON version and loads right at startup. Required for HL < 1.1.0.8 and CS 1.0 - 1.3. |
+| `fastdl.asi` | HL 1.1.0.8 - 1.1.1.0, CS Retail 1.4 - 1.5 | Alternative method loaded by the Miles Sound System (`Mss32.dll`). |
 
 Having both files in the folder is harmless (only one activates).
 
@@ -25,32 +25,32 @@ To remove it, just delete the file. Nothing in the game is modified.
 
 ## Compatibility
 
-- **OS (Client):** Windows XP to Windows 11 (Windows XP has no TLS 1.2, so XP clients fall back to normal downloads on `https://` servers).
-- **Clients:** Half-Life WON `1.0.0.5` - `1.1.1.0` and Counter-Strike Retail `1.0` - `1.5` (`hw.dll` and `sw.dll`).
+- **OS (Client):** Windows XP to Windows 11 (Windows XP has no TLS 1.2, so XP clients fall back to normal downloads on HTTPS servers).
+- **Clients:** Half-Life WON 1.0.0.5 - 1.1.1.0 and Counter-Strike Retail 1.0 - 1.5 (`hw.dll` and `sw.dll`).
 - **Servers (Linux WON HLDS):**
 
 | HLDS | Clients | Notes |
 |---|---|---|
-| `3.1.1.1e` | HL `1.1.1.0`, CS Retail `1.5` | Works out of the box. |
-| `3.1.0.9` | HL `1.1.0.9`, CS Retail `1.4` | Start CS servers with `-insecure` (otherwise HLDS loops trying to fetch a dead security module). |
-| `3.1.0.4` - `3.1.0.8` | HL `1.1.0.4` - `1.1.0.8`, CS Retail `1.0` - `1.3` | Replace Metamod with [`server/metamod-oldengine/metamod.so`](server/metamod-oldengine/README.md), otherwise AMX Mod X crashes on player connect. |
-| `1.0.x` (`<= 3.0.1.6`) | HL `1.0.0.5` - `1.0.1.6` | Cannot run AMX Mod X. Planned via **reHLDSWON** (a ReHLDS fork for WON with FastDL built in). |
+| 3.1.1.1e | HL 1.1.1.0, CS Retail 1.5 | Works out of the box. |
+| 3.1.0.9 | HL 1.1.0.9, CS Retail 1.4 | Start CS servers with `-insecure` (otherwise HLDS loops trying to fetch a dead security module). |
+| 3.1.0.4 - 3.1.0.8 | HL 1.1.0.4 - 1.1.0.8, CS Retail 1.0 - 1.3 | Replace Metamod with [server/metamod-oldengine/metamod.so](server/metamod-oldengine/README.md), otherwise AMX Mod X crashes on player connect. |
+| 1.0.x (<= 3.0.1.6) | HL 1.0.0.5 - 1.0.1.6 | Cannot run AMX Mod X. Planned via **reHLDSWON** (a ReHLDS fork for WON with FastDL built in). |
 
 ## Server Setup
 
 ### Requirements
 
-- Linux WON HLDS (`3.1.0.4` - `3.1.1.1e`)
-- Metamod (`1.19` - `1.21p38`; or `server/metamod-oldengine/metamod.so` on `3.1.0.4` - `3.1.0.8`)
-- AMX Mod X `1.8.1` for Linux (tested with `1.8.1.3746`) with `fakemeta` enabled
-- Docker with Compose `2.20+` (`docker compose version`)
-- One open TCP port (`27980` by default)
+- Linux WON HLDS (3.1.0.4 - 3.1.1.1e)
+- Metamod (1.19 - 1.21p38, or `server/metamod-oldengine/metamod.so` on 3.1.0.4 - 3.1.0.8)
+- AMX Mod X 1.8.1 for Linux (tested with 1.8.1.3746) with `fakemeta` enabled
+- Docker with Compose 2.20+ (`docker compose version`)
+- One open TCP port (27980 by default)
 
 ### 1. Game server (AMX Mod X)
 
 Do this for each mod you want FastDL on:
 
-1. Install Metamod and AMX Mod X `1.8.1` as usual.
+1. Install Metamod and AMX Mod X 1.8.1 as usual.
 2. Copy `fastdl_won.amxx` from the release zip to `addons/amxmodx/plugins/`.
 3. Add `fastdl_won.amxx` to `addons/amxmodx/configs/plugins.ini`.
 4. Make sure `fakemeta` is enabled in `addons/amxmodx/configs/modules.ini`.
@@ -81,7 +81,7 @@ The compose stack runs a build container (hardlinks allowed game files into a we
    cat keys/sv_won_dlkey.cfg
    ```
 
-#### Option B: With Ch0wW's `docker-hlds-won2`
+#### Option B: With Ch0wW's docker-hlds-won2
 
 [docker-hlds-won2](https://github.com/Ch0wW/docker-hlds-won2) already ships Metamod, so step 1 only needs AMX Mod X and `fastdl_won.amxx` inside `config/<mod>`.
 
@@ -105,14 +105,14 @@ The compose stack runs a build container (hardlinks allowed game files into a we
 
 Back up the `keys/` folder. If you lose `fastdl.key`, a new key is generated and you have to update `sv_won_dlkey` in every `server.cfg`.
 
-### 3. Configure `server.cfg` and check
+### 3. Configure server.cfg and check
 
 1. Put the two generated lines into each mod's `server.cfg`:
    ```cfg
    sv_won_downloadurl "http://your.server.address:27980/cstrike"
    sv_won_dlkey "<64 lowercase hex digits>"
    ```
-   Use the public IP or domain players connect to, never `localhost`, `127.0.0.1`, or `172.17.x.x`. The last path segment must match the tree name in `FASTDL_TREES` (case-sensitive).
+   Use the public IP or domain players connect to, never localhost, 127.0.0.1, or 172.17.x.x. The last path segment must match the tree name in `FASTDL_TREES` (case-sensitive).
 2. Change the map or restart HLDS, then check the server console with `fastdl_status`.
 3. Validate the config:
    ```bash
@@ -120,9 +120,9 @@ Back up the `keys/` folder. If you lose `fastdl.key`, a new key is generated and
    ```
 4. Test from another machine that the port is reachable:
    ```bash
-   curl -i -A "FastDL-WON/1.0" http://your.server.address:27980/cstrike/fastdl.manifest
+   curl -i -A "FastDL-WON/1.1" http://your.server.address:27980/cstrike/fastdl.manifest
    ```
-   You should get `200 OK` starting with `FASTDL-WON1`.
+   You should get 200 OK starting with `FASTDL-WON1`.
 
 ### Updating maps
 
@@ -149,25 +149,25 @@ All mod folders must live under `DATA_DIR`. `keys/sv_won_dlkey.cfg` outputs a UR
 
 Plain HTTP is already protected against tampering via the signed manifest. If you still want HTTPS:
 
-1. Copy `fullchain.pem` and `privkey.pem` as regular files (readable by UID `101`) into a folder of their own. Do **not** point `TLS_DIR` at `/etc/letsencrypt/live` (its symlinks point outside the mount). With Let's Encrypt, copy them in a renewal hook and run `docker exec fastdl-won nginx -s reload`.
+1. Copy `fullchain.pem` and `privkey.pem` as regular files (readable by UID 101) into a folder of their own. Do **not** point `TLS_DIR` at `/etc/letsencrypt/live` (its symlinks point outside the mount). With Let's Encrypt, copy them in a renewal hook and run `docker exec fastdl-won nginx -s reload`.
 2. Add to `.env`:
    ```ini
    TLS_DIR=/path/to/fastdl-tls
    TLS_PORT=443
    COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
    ```
-   With `docker-hlds-won2`, skip `COMPOSE_FILE` and change your `include:` to:
+   With docker-hlds-won2, skip `COMPOSE_FILE` and change your `include:` to:
    ```yaml
    include:
      - path: [fastdl-won/docker-compose.yml, fastdl-won/docker-compose.tls.yml]
    ```
-3. Open `TLS_PORT`, run `docker compose up -d`, and use `https://` in `sv_won_downloadurl`. Note that Windows XP clients cannot use HTTPS and will fall back to normal downloads.
+3. Open `TLS_PORT`, run `docker compose up -d`, and use https:// in `sv_won_downloadurl`. Note that Windows XP clients cannot use HTTPS and will fall back to normal downloads.
 
 ## How it works
 
-The AMXX plugin puts `sv_won_downloadurl` and `sv_won_dlkey` (the server's Ed25519 public key) into `serverinfo`. When a client connects and needs a missing file, the plugin fetches `<url>/fastdl.manifest`, checks the Ed25519 signature against `sv_won_dlkey`, and downloads the file over HTTP only if it is listed and its size, BLAKE2b-256 hash, and file header match.
+The AMXX plugin puts `sv_won_downloadurl` and `sv_won_dlkey` (the server's Ed25519 public key) into serverinfo. When a client connects and needs a missing file, the plugin fetches `<url>/fastdl.manifest`, checks the Ed25519 signature against `sv_won_dlkey`, and downloads the file over HTTP only if it is listed and its size, BLAKE2b-256 hash, and file header match.
 
-The client also blocks unsafe downloads (like `.cfg`, `.dll`, `.exe`, `.asi`, `..` paths, or server-pushed files via `Netchan_CopyFileFragments`) even when FastDL is not used, and caps HTTP transfers with strict timeouts so a slow web server cannot hang the game.
+The client also blocks unsafe downloads (like .cfg, .dll, .exe, .asi, `..` paths, or server-pushed files via `Netchan_CopyFileFragments`) even when FastDL is not used, and caps HTTP transfers with strict timeouts so a slow web server cannot hang the game.
 
 ### Allowed file types
 
@@ -175,22 +175,22 @@ Files outside these directories or size limits are skipped during build (see `DA
 
 | Path | Subdirs | Extensions | Max size |
 |---|---|---|---|
-| `<mod>/` | No | `.wad` | 64 MB |
-| `maps/` | No | `.bsp` / `.res`, `.txt` | 64 MB / 256 KB |
-| `models/` | Yes | `.mdl` / `.bmp` | 32 MB / 4 MB |
-| `sound/` | Yes | `.wav` / `.mp3` | 16 MB / 32 MB |
-| `media/` | Yes | `.mp3` | 32 MB |
-| `sprites/` | Yes | `.spr` / `.txt` | 8 MB / 256 KB |
-| `gfx/` | Yes | `.tga`, `.bmp` | 16 MB |
-| `overviews/` | No | `.bmp`, `.tga` / `.txt` | 4 MB / 256 KB |
+| `<mod>/` | No | .wad | 64 MB |
+| `maps/` | No | .bsp / .res, .txt | 64 MB / 256 KB |
+| `models/` | Yes | .mdl / .bmp | 32 MB / 4 MB |
+| `sound/` | Yes | .wav / .mp3 | 16 MB / 32 MB |
+| `media/` | Yes | .mp3 | 32 MB |
+| `sprites/` | Yes | .spr / .txt | 8 MB / 256 KB |
+| `gfx/` | Yes | .tga, .bmp | 16 MB |
+| `overviews/` | No | .bmp, .tga / .txt | 4 MB / 256 KB |
 
 ## Troubleshooting
 
-- **Opening the URL in a browser gives `404`:** Intended. Nginx only serves requests with a `FastDL-WON/` User-Agent and has directory listing off. Use the `curl -A "FastDL-WON/1.0"` command from step 3 to test.
+- **Opening the URL in a browser gives 404:** Intended. Nginx only serves requests with a FastDL-WON User-Agent and has directory listing off. Use the `curl` command from step 3 to test.
 - **Players still download slowly:**
-  - Check that port `27980` (TCP) is open in your firewall using the `curl` command from another machine.
+  - Check that port 27980 (TCP) is open in your firewall using the `curl` command from another machine.
   - Run `docker compose run --rm build check` to catch bad URLs, wrong case, or mismatched keys in `server.cfg`.
-  - Check `fastdl_status` in the HLDS console (`mode: plugin`, both keys shown under `serverinfo`).
+  - Check `fastdl_status` in the HLDS console (`mode: plugin`, both keys shown under serverinfo).
   - On the client, check the console (`fastdl:` lines) and `fastdl.log` next to `hl.exe`. Create an empty `fastdl.debug` file next to `hl.exe` for verbose logging.
   - Make sure `cl_allowdownload 1` is set on the client.
 - **A specific file is missing from FastDL:** Check `DATA_DIR/fastdl-won/dl/.<tree>.skipped` for why it was skipped.
@@ -212,4 +212,4 @@ server/web/test_nginx.sh                                              # nginx se
 
 ## License
 
-GPLv3 ([`LICENSE`](LICENSE)). Includes Monocypher (BSD-2-Clause / CC0).
+GPLv3 ([LICENSE](LICENSE)). Includes Monocypher (BSD-2-Clause / CC0).
