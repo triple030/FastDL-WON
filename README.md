@@ -57,7 +57,7 @@ Do this for each mod you want FastDL on (`fastdl_won.amxx` is platform-independe
 
 ### 2. Web server
 
-The compose stack runs a build container (hardlinks allowed game files into a web tree and generates a signed `fastdl.manifest`) and an Nginx container to serve them.
+The server builder hardlinks allowed game files into a web tree and writes a signed `fastdl.manifest`. On Linux this runs as a Docker Compose stack with Nginx (`FastDL-WON-*-server.zip`), on Windows it runs natively via Python (`FastDL-WON-*-server-windows.zip`).
 
 #### Option A: Standalone
 
@@ -105,7 +105,7 @@ The compose stack runs a build container (hardlinks allowed game files into a we
 
 #### Option C: Windows WON HLDS (native, no Docker)
 
-1. Install `cryptography` for Python 3:
+1. Unpack `FastDL-WON-*-server-windows.zip` from the **Releases** page and install `cryptography` for Python 3:
    ```powershell
    python -m pip install cryptography
    ```
@@ -213,10 +213,10 @@ Files outside these directories or size limits are skipped during build (see `DA
 
 ## Troubleshooting
 
-- **Opening the URL in a browser gives 404:** Intended. Nginx only serves requests with a FastDL-WON User-Agent and has directory listing off. Use the `curl` command from step 3 to test.
+- **Opening the URL in a browser gives 404:** Intended. The HTTP server (Nginx or `fastdl_httpd.py`) only serves requests with a FastDL-WON User-Agent and has directory listing off. Use the `curl` command from step 3 to test.
 - **Players still download slowly:**
   - Check that port 27980 (TCP) is open in your firewall using the `curl` command from another machine.
-  - Run `docker compose run --rm build check` to catch bad URLs, wrong case, or mismatched keys in `server.cfg`.
+  - Run `docker compose run --rm build check` (Linux) or `python tools\mkfastdl.py check` (Windows) to catch bad URLs, wrong case, or mismatched keys in `server.cfg`.
   - Check `fastdl_status` in the HLDS console (`mode: plugin`, both keys shown under serverinfo).
   - On the client, check the console (`fastdl:` lines) and `fastdl.log` next to `hl.exe`. Create an empty `fastdl.debug` file next to `hl.exe` for verbose logging.
   - Make sure `cl_allowdownload 1` is set on the client.
