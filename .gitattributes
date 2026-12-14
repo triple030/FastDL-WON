@@ -6,3 +6,4 @@
 *.patch text eol=lf
 *.yml text eol=lf
 *.so binary
+*.png binary

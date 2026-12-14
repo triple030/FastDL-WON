@@ -7,7 +7,29 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import fastdl_manifest as fm  # noqa: E402
+import mkfastdl  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey  # noqa: E402
+
+IS_WIN = (os.name == 'nt')
+
+
+def _grant_everyone_read(path):
+    """Windows test helper: grant Everyone (S-1-1-0) read access to simulate mode 0644."""
+    r = subprocess.run(['icacls', path, '/grant', '*S-1-1-0:(R)'], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f'icacls failed: {r.stdout} {r.stderr}')
+
+
+def _try_symlink(src, dst, target_is_directory=False):
+    """Create a symlink if permitted; on unprivileged Windows, create an NTFS junction for dirs."""
+    try:
+        os.symlink(src, dst, target_is_directory=target_is_directory)
+        return True
+    except OSError:
+        if IS_WIN and target_is_directory:
+            mkfastdl._win_set_junction(dst, src)
+            return True
+        return False
 
 
 def write(path, data=b'x', mode=None):
@@ -20,8 +42,10 @@ def write(path, data=b'x', mode=None):
 
 def parse(manifest_path, key):
     """verify like the client and return [(hash, size, path)]"""
-    data = open(manifest_path, 'rb').read()
+    with open(manifest_path, 'rb') as f:
+        data = f.read()
     body, sigline = data[:-133], data[-133:]
+    assert b'\r' not in data, 'manifest must use LF line endings only'
     assert sigline.startswith(b'sig ') and sigline.endswith(b'\n')
     Ed25519PublicKey.from_public_bytes(bytes.fromhex(fm.pubhex(key))).verify(bytes.fromhex(sigline[4:132].decode()), body)
     lines = body.decode().split('\n')
@@ -88,7 +112,10 @@ class Build(unittest.TestCase):
         return parse(os.path.join(self.root, 'fastdl.manifest'), self.k)
 
     def test_keygen(self):
-        self.assertEqual(stat.S_IMODE(os.stat(self.key).st_mode), 0o600)
+        if not IS_WIN:
+            self.assertEqual(stat.S_IMODE(os.stat(self.key).st_mode), 0o600)
+        else:
+            fm._win_check_key_acl(self.key)
         with self.assertRaises(SystemExit):
             fm.keygen(self.key)          # never overwrites a key
 
@@ -97,29 +124,34 @@ class Build(unittest.TestCase):
         outside = os.path.join(self.d, 'outside.bsp')
         write(outside, BSP)
         write(f'{r}/maps/ok.bsp', BSP)
-        write(f'{r}/maps/A.BSP', BSP)
+        if not IS_WIN:
+            write(f'{r}/maps/A.BSP', BSP)
         write(f'{r}/maps/a.bsp', BSP + b'2')                  # case collision: lowercase kept
         write(f'{r}/maps/empty.bsp', b'')
         write(f'{r}/maps/x.cfg', b'rcon_password x')
         write(f'{r}/maps/a b.bsp', BSP)
-        write(f'{r}/maps/n\nl.bsp', BSP)
+        if not IS_WIN:
+            write(f'{r}/maps/n\nl.bsp', BSP)
         write(f'{r}/sound/x.txt', b'x')
         write(f'{r}/cl_dlls/client.wav', b'RIFF')
-        os.symlink(outside, f'{r}/maps/link.bsp')               # symlinked file
-        os.symlink(self.d, f'{r}/sound/up')                   # symlinked dir pointing above the tree
-        os.mkfifo(f'{r}/maps/fifo.bsp')
+        _try_symlink(outside, f'{r}/maps/link.bsp', target_is_directory=False)  # symlinked file
+        _try_symlink(self.d, f'{r}/sound/up', target_is_directory=True)         # symlinked/junction dir pointing above tree
+        if not IS_WIN:
+            os.mkfifo(f'{r}/maps/fifo.bsp')
         with open(f'{r}/maps/big.bsp', 'wb') as f:             # sparse, one byte over the limit
             f.truncate(64 * 1024 * 1024 + 1)
-        fb = os.fsencode(r) + b'/maps/\xff\xfe.bsp'
-        with open(fb, 'wb') as f:
-            f.write(BSP)
+        if not IS_WIN:
+            fb = os.fsencode(r) + b'/maps/\xff\xfe.bsp'
+            with open(fb, 'wb') as f:
+                f.write(BSP)
         entries = self.build()
         self.assertEqual([p for _, _, p in entries], ['maps/a.bsp', 'maps/ok.bsp'])
         self.assertEqual(entries[0][0], hashlib.blake2b(BSP + b'2', digest_size=32).hexdigest())
-        left = sorted(os.path.relpath(os.path.join(dp, f), r) for dp, _, fs in os.walk(r) for f in fs)
-        self.assertEqual(left, ['fastdl.manifest', 'maps/a.bsp', 'maps/ok.bsp'])   # pruned, symlinks too
+        left = sorted(os.path.relpath(os.path.join(dp, f), r).replace(os.sep, '/') for dp, _, fs in os.walk(r) for f in fs)
+        self.assertEqual(left, ['fastdl.manifest', 'maps/a.bsp', 'maps/ok.bsp'])   # pruned, symlinks/junctions too
         self.assertTrue(os.path.exists(outside))
-        self.assertEqual(stat.S_IMODE(os.stat(f'{r}/fastdl.manifest').st_mode), 0o644)
+        if not IS_WIN:
+            self.assertEqual(stat.S_IMODE(os.stat(f'{r}/fastdl.manifest').st_mode), 0o644)
 
     def test_order_matches_client(self):
         names = ['maps/a-b.bsp', 'maps/a.bsp', 'maps/a_b.bsp', 'maps/A0.bsp', 'maps/ab.bsp', 'sound/a-b.wav',
@@ -143,14 +175,17 @@ class Build(unittest.TestCase):
         self.assertEqual([p for _, _, p in self.build()], ['maps/ok.bsp'])
 
     def test_world_readable_key_refused(self):
-        os.chmod(self.key, 0o644)
+        if IS_WIN:
+            _grant_everyone_read(self.key)
+        else:
+            os.chmod(self.key, 0o644)
         write(f'{self.root}/maps/ok.bsp', BSP)
         with self.assertRaises(SystemExit):
             self.build()
 
 
 class MkFastdl(unittest.TestCase):
-    """tools/mkfastdl.sh end to end on a hostile mod folder"""
+    """tools/mkfastdl.sh (POSIX) / tools/mkfastdl.py (Windows) end to end on a hostile mod folder"""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -169,20 +204,34 @@ class MkFastdl(unittest.TestCase):
         write(f'{m}/maps/x.cfg', b'x')
         write(f'{m}/addons/amxmodx/x.wav', b'RIFF')
         write(f'{m}/logs/l.txt', b'x')
-        os.symlink(f'{d}/outside/secret.bsp', f'{m}/maps/link.bsp')
-        os.symlink(f'{d}/outside', f'{m}/maps/outdir')
+        _try_symlink(f'{d}/outside/secret.bsp', f'{m}/maps/link.bsp', target_is_directory=False)
+        _try_symlink(f'{d}/outside', f'{m}/maps/outdir', target_is_directory=True)
 
     def tearDown(self):
+        if IS_WIN:
+            # Remove junctions cleanly before TemporaryDirectory cleanup
+            for p in (os.path.join(self.mod, 'maps', 'outdir'), os.path.join(self.out, 'cstrike')):
+                if fm.is_link_or_reparse(p) and os.path.isdir(p):
+                    try:
+                        os.rmdir(p)
+                    except OSError:
+                        pass
         self.tmp.cleanup()
 
-    def run_mk(self):
+    def run_mk(self, name='cstrike'):
         env = dict(os.environ, FASTDL_KEY=self.key, FASTDL_OUT=self.out)
-        return subprocess.run([os.path.join(HERE, 'mkfastdl.sh'), 'cstrike', self.mod], env=env, cwd=self.d,
-                              capture_output=True, text=True)
+        if IS_WIN:
+            cmd = [sys.executable, os.path.join(HERE, 'mkfastdl.py'), 'tree', name, self.mod]
+        else:
+            cmd = [os.path.join(HERE, 'mkfastdl.sh'), name, self.mod]
+        return subprocess.run(cmd, env=env, cwd=self.d, capture_output=True, text=True)
 
     def tree_files(self):
         t = os.path.join(self.out, 'cstrike')
-        return sorted(os.path.relpath(os.path.join(dp, f), t) for dp, _, fs in os.walk(t, followlinks=False) for f in fs)
+        return sorted(
+            os.path.relpath(os.path.join(dp, f), t).replace(os.sep, '/')
+            for dp, _, fs in os.walk(t, followlinks=False) for f in fs
+        )
 
     def test_hostile_folder(self):
         r = self.run_mk()
@@ -190,9 +239,13 @@ class MkFastdl(unittest.TestCase):
         self.assertEqual(self.tree_files(), ['fastdl.manifest', 'maps/-rf.bsp', 'maps/ok.bsp'])
         for p in (self.d, self.mod, self.out, os.path.join(self.mod, 'sound', 'x')):
             self.assertFalse(os.path.exists(os.path.join(p, 'PWNED')) or os.path.exists(os.path.join(p, 'PWNED2')))
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.key)).st_mode) & 0o077, 0)
+        if not IS_WIN:
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.key)).st_mode) & 0o077, 0)
+        else:
+            fm._win_check_key_acl(self.key)
         gen = os.path.realpath(os.path.join(self.out, 'cstrike'))
-        self.assertEqual(stat.S_IMODE(os.stat(gen).st_mode), 0o755)
+        if not IS_WIN:
+            self.assertEqual(stat.S_IMODE(os.stat(gen).st_mode), 0o755)
         # second and third build: the previous generation is kept, older ones are removed
         first = gen
         self.assertEqual(self.run_mk().returncode, 0)
@@ -203,9 +256,8 @@ class MkFastdl(unittest.TestCase):
         self.assertTrue(os.path.isdir(second))
 
     def test_bad_name_refused(self):
-        env = dict(os.environ, FASTDL_KEY=self.key, FASTDL_OUT=self.out)
         for n in ['../x', 'a/b', 'A', '', 'x' * 33, 'a b', '.x', 'a\nb']:
-            r = subprocess.run([os.path.join(HERE, 'mkfastdl.sh'), n, self.mod], env=env, capture_output=True)
+            r = self.run_mk(name=n)
             self.assertNotEqual(r.returncode, 0, n)
 
     def test_hardlinked_config_not_published(self):
@@ -227,10 +279,14 @@ class MkFastdl(unittest.TestCase):
         data = os.path.join(self.d, 'data')
         write(f'{self.mod}/server.cfg', f'sv_won_downloadurl "http://example.org:27980/CStrike"\nsv_won_dlkey "{pub}"\n'.encode())
         env = dict(os.environ, FASTDL_DATA=data, FASTDL_KEYDIR=os.path.dirname(self.key), FASTDL_TREES='cstrike=cstrike')
-        r = subprocess.run([os.path.join(HERE, 'fastdl-compose.sh'), 'check'], env=env, capture_output=True, text=True)
+        if IS_WIN:
+            check_cmd = [sys.executable, os.path.join(HERE, 'mkfastdl.py'), '--env', '', 'check']
+        else:
+            check_cmd = [os.path.join(HERE, 'fastdl-compose.sh'), 'check']
+        r = subprocess.run(check_cmd, env=env, capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0, 'uppercase tree segment must fail check')
         write(f'{self.mod}/server.cfg', f'sv_won_downloadurl "http://example.org:27980/cstrike"\nsv_won_dlkey "{pub}"\n'.encode())
-        r = subprocess.run([os.path.join(HERE, 'fastdl-compose.sh'), 'check'], env=env, capture_output=True, text=True)
+        r = subprocess.run(check_cmd, env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
@@ -238,7 +294,8 @@ class Deployment(unittest.TestCase):
     """static checks of what docker-compose.yml and fastdl.conf expose"""
 
     def read(self, rel):
-        return open(os.path.join(SERVER, rel)).read()
+        with open(os.path.join(SERVER, rel), 'r', encoding='utf-8') as f:
+            return f.read()
 
     def test_compose(self):
         c = self.read('docker-compose.yml')

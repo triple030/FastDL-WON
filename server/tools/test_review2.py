@@ -6,6 +6,9 @@ import os, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fastdl_manifest as fm  # noqa: E402
+import mkfastdl  # noqa: E402
+
+IS_WIN = (os.name == 'nt')
 
 BSP = b'\x1e\0\0\0' + b'm' * 20
 WAV = b'RIFF\0\0\0\0WAVEfmt '
@@ -47,11 +50,22 @@ class Review2(unittest.TestCase):
         write(os.path.join(self.mod, 'maps', 'ok.bsp'), BSP)
 
     def tearDown(self):
+        if IS_WIN:
+            for p in (os.path.join(self.mod, 'sound'), os.path.join(self.web, 'cstrike')):
+                if fm.is_link_or_reparse(p) and os.path.isdir(p):
+                    try:
+                        os.rmdir(p)
+                    except OSError:
+                        pass
         self.tmp.cleanup()
 
     def build(self):
         env = dict(os.environ, FASTDL_KEY=os.path.join(self.keys, 'fastdl.key'), FASTDL_OUT=self.web)
-        r = subprocess.run([os.path.join(HERE, 'mkfastdl.sh'), 'cstrike', self.mod], env=env, capture_output=True, text=True)
+        if IS_WIN:
+            cmd = [sys.executable, os.path.join(HERE, 'mkfastdl.py'), 'tree', 'cstrike', self.mod]
+        else:
+            cmd = [os.path.join(HERE, 'mkfastdl.sh'), 'cstrike', self.mod]
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return os.path.join(self.web, 'cstrike', 'fastdl.manifest')
 
@@ -64,6 +78,7 @@ class Review2(unittest.TestCase):
         for p in ['sound/a\n/x.wav', 'models/p\n/x.mdl', 'sprites/nul\n/x.spr', 'gfx/x.\n/a.tga']:
             self.assertIsNone(fm.limit_for(p), repr(p))
 
+    @unittest.skipIf(IS_WIN, 'NTFS forbids newline characters in directory names')
     def test_gap_newline_directory_breaks_manifest(self):
         # one directory with a newline in its name makes every client reject the whole manifest
         write(os.path.join(self.mod, 'sound', 'a\n', 'x.wav'), WAV)
@@ -74,8 +89,11 @@ class Review2(unittest.TestCase):
         os.link(os.path.join(self.mod, 'server.cfg'), os.path.join(self.mod, 'maps', 'cfg.txt'))
         os.link(os.path.join(self.mod, 'liblist.gam'), os.path.join(self.mod, 'maps', 'gam.txt'))
         os.link(os.path.join(self.keys, 'fastdl.key'), os.path.join(self.mod, 'maps', 'key.txt'))
-        os.symlink('../server.cfg', os.path.join(self.mod, 'maps', 'sym.txt'))
-        os.symlink('..', os.path.join(self.mod, 'sound'))
+        if IS_WIN:
+            mkfastdl._win_set_junction(os.path.join(self.mod, 'sound'), os.path.dirname(self.mod))
+        else:
+            os.symlink('../server.cfg', os.path.join(self.mod, 'maps', 'sym.txt'))
+            os.symlink('..', os.path.join(self.mod, 'sound'))
         m = self.build()
         self.assertEqual(entries(m), ['maps/ok.bsp'])
 
@@ -94,17 +112,19 @@ class Review2(unittest.TestCase):
         write(os.path.join(self.mod, 'sound', 'elf.wav'), b'\x7fELF\1\1\1' + b'\0' * 20)
         write(os.path.join(self.mod, 'gfx', 'pe.bmp'), b'MZ\x90\0' + b'\0' * 20)
         write(os.path.join(self.mod, 'maps', 'bin.txt'), b'a\0b')
-        write(os.path.join(self.mod, 'maps', 'CON.bsp'), BSP)
         write(os.path.join(self.mod, 'maps', 'LONGNA~1.bsp'), BSP)
-        write(os.path.join(self.mod, 'maps', 'x.bsp.'), BSP)
         write(os.path.join(self.mod, 'maps', 'a b.bsp'), BSP)
         write(os.path.join(self.mod, 'maps', 'ä.bsp'), BSP)
-        write(os.path.join(self.mod, 'maps', 'x.bsp:ads'), BSP)
+        if not IS_WIN:
+            write(os.path.join(self.mod, 'maps', 'CON.bsp'), BSP)
+            write(os.path.join(self.mod, 'maps', 'x.bsp.'), BSP)
+            write(os.path.join(self.mod, 'maps', 'x.bsp:ads'), BSP)
         write(os.path.join(self.mod, 'addons', 'x.wav'), WAV)
         write(os.path.join(self.mod, 'cl_dlls', 'x.wav'), WAV)
         write(os.path.join(self.mod, 'logs', 'x.txt'), b'log')
         self.assertEqual(entries(self.build()), ['maps/ok.bsp'])
 
+    @unittest.skipIf(IS_WIN, 'POSIX mode 0600 readability check does not apply to Windows st_mode')
     def test_gap_unreadable_file_listed(self):
         # a file nginx (uid 101, group FASTDL_GID) cannot read is listed: every client then counts an error
         write(os.path.join(self.mod, 'maps', 'priv.bsp'), BSP, mode=0o600)
