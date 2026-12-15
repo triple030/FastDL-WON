@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -560,10 +561,27 @@ class TestFastDLHTTPD(unittest.TestCase):
             )
             self.assertEqual(st, 429)
             self.assertEqual(hdrs.get('x-content-type-options'), 'nosniff')
-            # Close held sockets and verify recovery + exact rate-limited payload
+            # Delayed request send after accept must still receive 429 cleanly without TCP RST
+            with socket.create_connection(('127.0.0.1', port), timeout=5.0) as delayed:
+                time.sleep(0.02)
+                delayed.sendall(
+                    b'GET /cstrike/maps/ok.bsp HTTP/1.1\r\nHost: 127.0.0.1\r\n'
+                    b'User-Agent: FastDL-WON/1.1\r\nConnection: close\r\n\r\n'
+                )
+                chunks = []
+                while True:
+                    chunk = delayed.recv(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                self.assertTrue(b''.join(chunks).startswith(b'HTTP/1.1 429 '))
+            # Close held sockets and wait for worker slots to release before checking recovery
             for s in held:
                 s.close()
             held.clear()
+            deadline = time.monotonic() + 2.0
+            while srv.limiter._total_conns > 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
             st, _, body = raw_http(
                 '127.0.0.1', port,
                 b'GET /cstrike/maps/ok.bsp HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: FastDL-WON/1.1\r\nConnection: close\r\n\r\n',

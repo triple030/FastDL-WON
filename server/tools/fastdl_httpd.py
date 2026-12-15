@@ -23,6 +23,7 @@ import http.client
 import http.server
 import os
 import re
+import select
 import signal
 import socket
 import ssl
@@ -68,6 +69,9 @@ KEEPALIVE_TIMEOUT = 15.0
 KEEPALIVE_MAX_REQUESTS = 1000
 CHUNK_SIZE = 65536
 DEFAULT_MAX_WORKERS = 128
+MAX_LINGER_CONNS = 64
+LINGER_TIMEOUT = 0.5
+LINGER_MAX_DRAIN = 4096
 
 _RESP_429 = (
     b'HTTP/1.1 429 Too Many Requests\r\n'
@@ -725,6 +729,134 @@ class _BytesLinesReader:
         return b''
 
 
+class _LingeringCloser:
+    """Bounded non-blocking socket drainer for graceful 429 teardown without TCP RST.
+
+    Implements RFC 9112 Section 9.6 lingering close on a single background thread so
+    FastDLHTTPServer.process_request() never blocks the accept loop and never spawns
+    per-connection threads when rejecting excess connections.
+    """
+
+    def __init__(self, max_conns=MAX_LINGER_CONNS, timeout=LINGER_TIMEOUT, max_drain=LINGER_MAX_DRAIN):
+        self._max_conns = max_conns
+        self._timeout = timeout
+        self._max_drain = max_drain
+        self._lock = threading.Lock()
+        self._wake = threading.Condition(self._lock)
+        self._closed = False
+        self._socks = collections.OrderedDict()  # sock -> [deadline, drained_bytes]
+        self._thread = None
+
+    def _close_quiet(self, sock):
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def add(self, sock):
+        """Half-close write side and schedule non-blocking read drain until client EOF or timeout."""
+        try:
+            sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            self._close_quiet(sock)
+            return
+        try:
+            sock.setblocking(False)
+        except OSError:
+            self._close_quiet(sock)
+            return
+
+        evict = None
+        with self._lock:
+            if self._closed:
+                evict = sock
+            else:
+                if len(self._socks) >= self._max_conns:
+                    evict, _ = self._socks.popitem(last=False)
+                self._socks[sock] = [time.monotonic() + self._timeout, 0]
+                if self._thread is None:
+                    self._thread = threading.Thread(
+                        target=self._run, name='fastdl-linger', daemon=True
+                    )
+                    self._thread.start()
+                self._wake.notify()
+        if evict is not None:
+            self._close_quiet(evict)
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            pending = list(self._socks.keys())
+            self._socks.clear()
+            self._wake.notify_all()
+            thread = self._thread
+        for sock in pending:
+            self._close_quiet(sock)
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+
+    def _run(self):
+        while True:
+            with self._lock:
+                while not self._socks and not self._closed:
+                    self._wake.wait()
+                if self._closed:
+                    return
+                now = time.monotonic()
+                expired = [s for s, meta in self._socks.items() if now >= meta[0]]
+                for s in expired:
+                    self._socks.pop(s, None)
+                active = list(self._socks.keys())
+                if active:
+                    min_rem = min(max(0.0, self._socks[s][0] - now) for s in active)
+                    wait = min(0.05, min_rem)
+                else:
+                    wait = 0.0
+            for s in expired:
+                self._close_quiet(s)
+            if not active:
+                continue
+
+            try:
+                readable, _, errored = select.select(active, [], active, wait)
+            except (OSError, ValueError):
+                to_close = []
+                with self._lock:
+                    for s in list(self._socks.keys()):
+                        if s.fileno() < 0:
+                            self._socks.pop(s, None)
+                            to_close.append(s)
+                for s in to_close:
+                    self._close_quiet(s)
+                continue
+
+            done = set(errored)
+            for s in readable:
+                try:
+                    data = s.recv(4096)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    done.add(s)
+                    continue
+                if not data:
+                    done.add(s)
+                else:
+                    with self._lock:
+                        meta = self._socks.get(s)
+                        if meta is not None:
+                            meta[1] += len(data)
+                            if meta[1] >= self._max_drain:
+                                done.add(s)
+
+            if done:
+                with self._lock:
+                    for s in done:
+                        self._socks.pop(s, None)
+                for s in done:
+                    self._close_quiet(s)
+
+
 class FastDLHTTPServer(http.server.HTTPServer):
     allow_reuse_address = (os.name != 'nt')
     request_queue_size = 128
@@ -743,6 +875,7 @@ class FastDLHTTPServer(http.server.HTTPServer):
         self.logger = AccessLogger(dash_path=log_file, quiet=quiet)
         self.rate_limit_bps = int(rate_limit_bps)
         self._stop_event = threading.Event()
+        self._linger = _LingeringCloser()
         self._pool = concurrent.futures.ThreadPoolExecutor(
             max_workers=self.max_workers,
             thread_name_prefix='fastdl-worker',
@@ -768,6 +901,7 @@ class FastDLHTTPServer(http.server.HTTPServer):
         client_ip = client_address[0]
         if not self.limiter.acquire_conn(client_ip):
             if self._tls_ctx is None:
+                sent_429 = False
                 try:
                     request.setblocking(False)
                     try:
@@ -775,8 +909,12 @@ class FastDLHTTPServer(http.server.HTTPServer):
                     except OSError:
                         pass
                     request.sendall(_RESP_429)
+                    sent_429 = True
                 except OSError:
                     pass
+                if sent_429:
+                    self._linger.add(request)
+                    return
             self.shutdown_request(request)
             return
         try:
@@ -812,6 +950,7 @@ class FastDLHTTPServer(http.server.HTTPServer):
 
     def server_close(self):
         self._stop_event.set()
+        self._linger.close()
         try:
             self._pool.shutdown(wait=False, cancel_futures=True)
         except TypeError:

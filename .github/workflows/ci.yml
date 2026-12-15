@@ -9,7 +9,7 @@ jobs:
     name: Client Core Unit Tests (ASan/UBSan)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Python cryptography
         run: python3 -m pip install --quiet cryptography
       - name: Generate test fixtures
@@ -32,7 +32,7 @@ jobs:
     name: Client MinGW Cross-Compile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install MinGW-w64 (i686)
         run: |
           sudo apt-get update -qq
@@ -51,7 +51,7 @@ jobs:
     name: Server Tools & Nginx Security Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Shell syntax check
         run: |
           for f in client/build.sh client/test/run.sh client/test/fuzz.sh \
@@ -72,8 +72,8 @@ jobs:
     name: Windows Server Tools Tests
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Install Python cryptography
