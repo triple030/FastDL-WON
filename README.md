@@ -143,7 +143,7 @@ Back up the `keys/` folder. If you lose `fastdl.key`, a new key is generated and
    ```
 4. Test from another machine that the port is reachable:
    ```bash
-   curl -i -A "FastDL-WON/1.1" http://your.server.address:27980/cstrike/fastdl.manifest
+   curl -i -A "FastDL-WON/1.2" http://your.server.address:27980/cstrike/fastdl.manifest
    ```
    You should get 200 OK starting with `FASTDL-WON1`.
 

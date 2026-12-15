@@ -70,7 +70,7 @@ A PowerShell wrapper is also provided (`powershell -ExecutionPolicy Bypass -File
 Test from another machine (or locally):
 
 ```powershell
-curl.exe -i -A "FastDL-WON/1.1" http://your.server.address:27980/cstrike/fastdl.manifest
+curl.exe -i -A "FastDL-WON/1.2" http://your.server.address:27980/cstrike/fastdl.manifest
 ```
 
 The response should be `200 OK` starting with `FASTDL-WON1`. Opening the URL in a browser without the `FastDL-WON/` User-Agent returns `404` by design.
