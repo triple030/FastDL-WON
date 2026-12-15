@@ -482,10 +482,42 @@ int fdl_info_value(const char *info, const char *key, char *out, size_t outlen)
 int fdl_gamedir_valid(const char *g)
 {
 	size_t i;
+	if (!g)
+		return 0;
 	for (i = 0; g[i]; i++)
 		if (i >= 32 || !((g[i] >= 'a' && g[i] <= 'z') || (g[i] >= '0' && g[i] <= '9') || g[i] == '_' || g[i] == '-'))
 			return 0;
 	return i > 0 && !reserved_device(g, i);
+}
+
+static int gamedir_lower_valid(const char *g, char out[33])
+{
+	size_t i;
+	if (!g)
+		return 0;
+	for (i = 0; g[i]; i++)
+	{
+		if (i >= 32)
+			return 0;
+		out[i] = (char)lower((unsigned char)g[i]);
+	}
+	out[i] = 0;
+	return fdl_gamedir_valid(out);
+}
+
+static int is_cs_gamedir(const char *g)
+{
+	return !strncmp(g, "cstrike", 7) || !strncmp(g, "cstrk", 5) || !strncmp(g, "csbeta", 6);
+}
+
+int fdl_gamedir_match(const char *client_gd, const char *server_gd)
+{
+	char c[33], s[33];
+	if (!gamedir_lower_valid(client_gd, c) || !gamedir_lower_valid(server_gd, s))
+		return 0;
+	if (!strcmp(c, s))
+		return 1;
+	return is_cs_gamedir(c) && is_cs_gamedir(s);
 }
 
 /* lowercase only: one canonical encoding, so any changed character changes the value */

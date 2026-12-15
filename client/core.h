@@ -54,6 +54,10 @@ int fdl_info_value(const char *info, const char *key, char *out, size_t outlen);
 /* *gamedir: [a-z0-9_-], 1..32 chars */
 int fdl_gamedir_valid(const char *gamedir);
 
+/* True when client_gd and server_gd are valid game folder names (case-insensitive) and either equal
+ * or both in the Counter-Strike folder family (prefixes cstrike, cstrk, csbeta). */
+int fdl_gamedir_match(const char *client_gd, const char *server_gd);
+
 /* exactly 2*n lowercase hex digits */
 int fdl_hex_decode(const char *hex, uint8_t *out, size_t n);
 

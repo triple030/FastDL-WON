@@ -109,7 +109,65 @@ static void test_info(void)
 	CHECK(!fdl_info_value(raw, "", v, sizeof(v)) || 1);
 	free(raw);
 	CHECK(fdl_gamedir_valid("cstrike") && fdl_gamedir_valid("cstrike_wc3ft") && !fdl_gamedir_valid("") && !fdl_gamedir_valid("Valve")
-		&& !fdl_gamedir_valid("a/b") && !fdl_gamedir_valid("..") && !fdl_gamedir_valid("con") && !fdl_gamedir_valid("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+		&& !fdl_gamedir_valid("a/b") && !fdl_gamedir_valid("..") && !fdl_gamedir_valid("con") && !fdl_gamedir_valid("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+		&& !fdl_gamedir_valid(NULL));
+}
+
+static void test_gamedir_match(void)
+{
+	/* exact matches (case-insensitive) */
+	CHECK(fdl_gamedir_match("valve", "valve"));
+	CHECK(fdl_gamedir_match("Valve", "valve"));
+	CHECK(fdl_gamedir_match("tfc", "tfc"));
+	CHECK(fdl_gamedir_match("dod", "dod"));
+	CHECK(fdl_gamedir_match("dmc", "dmc"));
+	CHECK(fdl_gamedir_match("ricochet", "ricochet"));
+	CHECK(fdl_gamedir_match("cstrike", "cstrike"));
+	CHECK(fdl_gamedir_match("cstrk13", "cstrk13"));
+	CHECK(fdl_gamedir_match("CStrike", "cstrike"));
+	CHECK(fdl_gamedir_match("cstrike", "CStrike"));
+	/* valid CS cross-folder pairs */
+	CHECK(fdl_gamedir_match("cstrike", "cstrk13"));
+	CHECK(fdl_gamedir_match("cstrk71", "cstrike"));
+	CHECK(fdl_gamedir_match("csbeta66", "cstrk66"));
+	CHECK(fdl_gamedir_match("cstrike15dm", "cstrk11r"));
+	CHECK(fdl_gamedir_match("CStrike", "cstrk13"));
+	CHECK(fdl_gamedir_match("CSTRK71", "cstrike"));
+	CHECK(fdl_gamedir_match("CSBeta66", "cstrk66"));
+	CHECK(fdl_gamedir_match("cstrike_123456789012345678901234", "cstrike"));
+	/* rejected cross-mod pairs */
+	CHECK(!fdl_gamedir_match("valve", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", "valve"));
+	CHECK(!fdl_gamedir_match("tfc", "cstrk13"));
+	CHECK(!fdl_gamedir_match("cs", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", "cs"));
+	CHECK(!fdl_gamedir_match("cstr", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", "cstr"));
+	CHECK(!fdl_gamedir_match("dod", "csbeta71"));
+	CHECK(!fdl_gamedir_match("valve", "tfc"));
+	CHECK(!fdl_gamedir_match("xcstrike", "cstrike"));
+	CHECK(!fdl_gamedir_match("cs15", "cstrike"));
+	/* invalid names */
+	CHECK(!fdl_gamedir_match("", ""));
+	CHECK(!fdl_gamedir_match("", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", ""));
+	CHECK(!fdl_gamedir_match("..", ".."));
+	CHECK(!fdl_gamedir_match("..", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", ".."));
+	CHECK(!fdl_gamedir_match("cstrike/sub", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", "cstrike/sub"));
+	CHECK(!fdl_gamedir_match("cstrike\\sub", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike.1", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike ", "cstrike"));
+	CHECK(!fdl_gamedir_match("con", "con"));
+	CHECK(!fdl_gamedir_match("CON", "con"));
+	CHECK(!fdl_gamedir_match("con", "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", "con"));
+	CHECK(!fdl_gamedir_match("com1", "com1"));
+	CHECK(!fdl_gamedir_match(NULL, "cstrike"));
+	CHECK(!fdl_gamedir_match("cstrike", NULL));
+	CHECK(!fdl_gamedir_match(NULL, NULL));
+	CHECK(!fdl_gamedir_match("cstrike_1234567890123456789012345", "cstrike"));
 }
 
 static void test_misc(void)
@@ -314,7 +372,7 @@ static void test_burst(void)
 int main(int argc, char **argv)
 {
 	if (argc < 5) { fprintf(stderr, "usage: test_core PUBHEX OTHERPUB GOOD CROSSLIST [BAD...]\n"); return 2; }
-	test_classify(); test_url(); test_info(); test_misc();
+	test_classify(); test_url(); test_info(); test_gamedir_match(); test_misc();
 	test_review();
 	test_review_fixes();
 	test_burst();

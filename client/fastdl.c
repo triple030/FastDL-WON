@@ -219,7 +219,7 @@ static size_t GameDirLen(void)
 	return strlen(g);
 }
 
-/* <com_gamedir>\ from the engine; its last component must be the server's *gamedir */
+/* <com_gamedir>\ from the engine, last component must match the server's *gamedir */
 static int GameRoot(const char *gamedir, char *root, size_t len)
 {
 	char g[MAX_PATH], p[MAX_PATH];
@@ -236,7 +236,7 @@ static int GameRoot(const char *gamedir, char *root, size_t len)
 		if (g[i] == '/')
 			g[i] = '\\';
 	last = strrchr(g, '\\') + 1;
-	if (_stricmp(last, gamedir))
+	if (!fdl_gamedir_match(last, gamedir))
 		return 0;
 	_snprintf(root, len - 1, "%s\\", g);
 	root[len - 1] = 0;
